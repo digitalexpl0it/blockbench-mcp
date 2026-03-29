@@ -2,35 +2,108 @@
 
 import { io } from "socket.io-client";
 import { ToolType } from "@shared/types";
+import {
+  mcpExportBedrockAnimations,
+  mcpExportModelJson,
+} from "./mcp_exports";
+import {
+  mcpGetCommandHistory,
+  mcpGetOutliner,
+  mcpGetProjectInfo,
+  mcpGetTextures,
+  mcpListFormats,
+  mcpListPlugins,
+  mcpRunModelOperations,
+} from "./mcp_model_ops";
+import {
+  commandCount,
+  connectedLog,
+  emptyCommands,
+  normalizeLocaleMode,
+  panelTitle,
+  togglePanelAction,
+  type LocaleMode,
+} from "./i18n";
 
-// 전역 변수 선언
+const LOCALE_SETTING_ID = "mcp_socketio_plugin.locale";
+
+// Panel and command history state
 let mcpPanel: Panel;
 let commandListElement: HTMLElement;
+let mcpLocaleSetting: Setting | undefined;
 const commandHistory: Array<{ timestamp: Date; type: 'sent' | 'received'; command: string; data?: any }> = [];
 
 const options: PluginOptions = {
   title: "MCP Plugin",
-  author: "enfpdev",
-  description: "A plugin for interacting with MCP using Socket.IO.",
-  about:
-    "This plugin allows you to connect to the MCP server using Socket.IO and provides various utilities for interacting with it.",
+  author: "enfp-dev-studio · enfpdev",
+  description:
+    "Connect Blockbench to a local MCP Socket.IO bridge: command history panel, toolbar actions, and optional English/Korean UI (Settings). Requires the Node server on localhost:9999.",
+  about: `Connects to the blockbench-mcp Node server over Socket.IO (default http://localhost:9999). Use it with AI assistants that speak the Model Context Protocol once the full MCP bridge is configured.
+
+**Setup:** Build the monorepo, start \`apps/mcp-server\` (see repository README), then in Blockbench use **File → Plugins** and **Load plugin from file** to select \`mcp_socketio_plugin.js\` from the built \`dist\` folder. Enable the plugin in the list. Copying the file into a plugins folder alone may not register it—you still load it once through this dialog.
+
+**Original project:** github.com/enfp-dev-studio/blockbench-mcp`,
   version: "0.0.1",
   icon: "icon.png",
   tags: ["mcp", "ai", "agent"],
   variant: "desktop",
+  min_version: "4.0",
   await_loading: true,
   new_repository_format: true,
-  website: "https://github.com/enfpdev/blockbench-mcp",
-  repository: "https://github.com/enfpdev/blockbench-mcp",
+  website: "https://github.com/enfp-dev-studio/blockbench-mcp",
+  repository: "https://github.com/enfp-dev-studio/blockbench-mcp",
   onload: () => {
+    const localeHooks: { refresh: () => void } = { refresh: () => {} };
+
+    mcpLocaleSetting = new Setting(LOCALE_SETTING_ID, {
+      name: "MCP Plugin: display language",
+      description:
+        "Language for MCP Socket.IO panels, toolbar labels, and console messages from the plugin.",
+      category: "program",
+      type: "select",
+      value: "both",
+      options: {
+        en: "English",
+        ko: "한국어 (Korean)",
+        both: "English and Korean",
+      },
+      onChange() {
+        localeHooks.refresh();
+      },
+    });
+
+    const currentMode = (): LocaleMode =>
+      normalizeLocaleMode(settings[LOCALE_SETTING_ID]?.value);
+
     const socket = io("http://localhost:9999");
 
-    // 커맨드 기록 HTML 업데이트 함수
+    const syncChromeLabels = (mode: LocaleMode) => {
+      const h3 = document.querySelector(
+        "#panel_mcp_command_history .mcp-header h3"
+      );
+      if (h3) h3.textContent = panelTitle(mode);
+      const toggle = BarItems.mcp_toggle_panel;
+      if (toggle && toggle instanceof Action) {
+        toggle.setName(togglePanelAction(mode));
+      }
+      if (Panels.mcp_command_history) {
+        (Panels.mcp_command_history as { name?: string }).name =
+          panelTitle(mode);
+        Panels.mcp_command_history.update();
+      }
+    };
+
+    // Refresh command history HTML
     const updateCommandDisplay = () => {
       if (!commandListElement) return;
-      
+
+      const mode = currentMode();
+      syncChromeLabels(mode);
+
       if (commandHistory.length === 0) {
-        commandListElement.innerHTML = '<div class="mcp-empty">아직 커맨드 기록이 없습니다.</div>';
+        commandListElement.innerHTML = `<div class="mcp-empty">${emptyCommands(
+          mode
+        )}</div>`;
         return;
       }
 
@@ -55,14 +128,14 @@ const options: PluginOptions = {
 
       commandListElement.innerHTML = commandsHtml;
       
-      // 스크롤을 맨 아래로
+      // Keep scroll at bottom
       commandListElement.scrollTop = commandListElement.scrollHeight;
     };
 
-    // MCP 커맨드 기록 패널 생성
+    // MCP command history panel
     mcpPanel = new Panel({
       id: 'mcp_command_history',
-      name: 'MCP 커맨드 기록',
+      name: panelTitle(currentMode()),
       icon: 'history',
       growable: true,
       resizable: true,
@@ -80,11 +153,14 @@ const options: PluginOptions = {
         template: `
           <div class="mcp-command-history">
             <div class="mcp-header">
-              <h3>MCP 커맨드 기록</h3>
-              <div class="mcp-stats">총 ${commandHistory.length}개 커맨드</div>
+              <h3>${panelTitle(currentMode())}</h3>
+              <div class="mcp-stats">${commandCount(
+                currentMode(),
+                commandHistory.length
+              )}</div>
             </div>
             <div class="mcp-content" ref="commandList">
-              <div class="mcp-empty">아직 커맨드 기록이 없습니다.</div>
+              <div class="mcp-empty">${emptyCommands(currentMode())}</div>
             </div>
           </div>
         `,
@@ -98,7 +174,7 @@ const options: PluginOptions = {
       }
     });
 
-    // 패널 스타일 추가
+    // Panel styles
     const style = document.createElement('style');
     style.textContent = `
       .mcp-command-history {
@@ -178,12 +254,12 @@ const options: PluginOptions = {
     `;
     document.head.appendChild(style);
 
-    // 툴바에 패널 토글 버튼 추가
+    // Toolbar: toggle command history panel
     new Action('mcp_toggle_panel', {
-      name: 'MCP 커맨드 패널 토글',
+      name: togglePanelAction(currentMode()),
       icon: 'history',
       click: () => {
-        // 패널 표시/숨김 토글
+        // Toggle panel visibility
         const panelElement = document.getElementById('panel_mcp_command_history');
         if (panelElement) {
           const isVisible = panelElement.style.display !== 'none';
@@ -192,18 +268,141 @@ const options: PluginOptions = {
       }
     });
 
-    // 커맨드 기록 업데이트 함수
     const updateCommandHistory = () => {
       updateCommandDisplay();
-      // 헤더의 통계 업데이트
-      const statsElement = document.querySelector('.mcp-stats');
+      const statsElement = document.querySelector(
+        "#panel_mcp_command_history .mcp-stats"
+      );
       if (statsElement) {
-        statsElement.textContent = `총 ${commandHistory.length}개 커맨드`;
+        statsElement.textContent = commandCount(
+          currentMode(),
+          commandHistory.length
+        );
       }
     };
 
+    const emitToolResult = (payload: {
+      requestId: string;
+      ok: boolean;
+      message?: string;
+      error?: string;
+      data?: string;
+    }) => {
+      socket.emit("tool_result", payload);
+    };
+
+    const replyTool = (
+      requestId: string | undefined,
+      r: ReturnType<typeof mcpGetProjectInfo>
+    ) => {
+      if (!requestId) return;
+      emitToolResult({
+        requestId,
+        ok: r.ok,
+        message: r.message,
+        error: r.error,
+        data: r.data,
+      });
+    };
+
+    /** Java Block/Item cube coords must stay within [-16, 32] per axis. */
+    const runCreateSimpleSword = (
+      requestId: string | undefined,
+      input: { newProject?: boolean }
+    ) => {
+      const fail = (error: string) => {
+        if (requestId) {
+          emitToolResult({ requestId, ok: false, error });
+        }
+      };
+
+      try {
+        const np = typeof newProject === "function" ? newProject : null;
+        const fmt = Formats.java_block;
+
+        if (input.newProject !== false) {
+          if (!np || !fmt) {
+            fail("Blockbench newProject/Formats.java_block is not available.");
+            return;
+          }
+          np(fmt);
+        } else {
+          const p = Project;
+          if (typeof p === "number" || !p) {
+            fail(
+              "No open Blockbench project. Omit newProject or set newProject: true."
+            );
+            return;
+          }
+        }
+
+        Undo.initEdit({ outliner: true } as Parameters<typeof Undo.initEdit>[0]);
+        const group = new Group({ name: "Sword" }).init().addTo();
+
+        // Proportions: blade ~20u tall, handle ~6u, guard wider than blade; pommel small.
+        new Cube({
+          name: "Blade",
+          from: [7, 10, 7],
+          to: [9, 30, 9],
+          origin: [8, 18, 8],
+        })
+          .init()
+          .addTo(group);
+        new Cube({
+          name: "Crossguard",
+          from: [2, 8, 6],
+          to: [14, 10, 10],
+          origin: [8, 9, 8],
+        })
+          .init()
+          .addTo(group);
+        new Cube({
+          name: "Handle",
+          from: [7, 2, 7],
+          to: [9, 8, 9],
+          origin: [8, 5, 8],
+        })
+          .init()
+          .addTo(group);
+        new Cube({
+          name: "Pommel",
+          from: [6, 0, 6],
+          to: [10, 2, 10],
+        })
+          .init()
+          .addTo(group);
+
+        Undo.finishEdit("MCP: create simple sword");
+        Canvas.updateView({});
+        Blockbench.showStatusMessage(
+          "[MCP] Simple sword created (Blade, Crossguard, Handle, Pommel).",
+          5000
+        );
+
+        if (requestId) {
+          emitToolResult({
+            requestId,
+            ok: true,
+            message:
+              "Created group Sword with 4 cubes in Java Block/Item bounds (blade ~3.3× handle height). Assign textures in Blockbench as needed.",
+          });
+        }
+      } catch (e) {
+        try {
+          Undo.cancelEdit();
+        } catch {
+          /* ignore */
+        }
+        fail(e instanceof Error ? e.message : String(e));
+      }
+    };
+
+    localeHooks.refresh = () => {
+      updateCommandHistory();
+    };
+
     socket.on("connect", () => {
-      console.log("[MCP Plugin] 연결됨");
+      console.log(connectedLog(currentMode()));
       commandHistory.push({
         timestamp: new Date(),
         type: 'sent',
@@ -213,7 +412,13 @@ const options: PluginOptions = {
       updateCommandHistory();
     });
 
-    socket.on("tool_command", (cmd: { tool: ToolType; input: any }) => {
+    socket.on(
+      "tool_command",
+      (cmd: {
+        tool: ToolType;
+        input: any;
+        requestId?: string;
+      }) => {
       commandHistory.push({
         timestamp: new Date(),
         type: 'received',
@@ -223,14 +428,60 @@ const options: PluginOptions = {
 
       if (cmd.tool === "hello_world") {
         Blockbench.showStatusMessage(
-          `[MCP] Hello, ${cmd.input.name || "World"}!`,
+          `[MCP] Hello, ${cmd.input?.name || "World"}!`,
           5000
         );
+        if (cmd.requestId) {
+          socket.emit("tool_result", {
+            requestId: cmd.requestId,
+            ok: true,
+            message: `Shown status for ${cmd.input?.name || "World"}`,
+          });
+        }
+      } else if (cmd.tool === "create_simple_sword") {
+        runCreateSimpleSword(cmd.requestId, cmd.input ?? {});
+      } else if (cmd.tool === "get_project_info") {
+        replyTool(cmd.requestId, mcpGetProjectInfo());
+      } else if (cmd.tool === "get_outliner") {
+        replyTool(cmd.requestId, mcpGetOutliner());
+      } else if (cmd.tool === "get_textures") {
+        replyTool(cmd.requestId, mcpGetTextures());
+      } else if (cmd.tool === "get_command_history") {
+        const lim =
+          typeof cmd.input?.limit === "number" ? cmd.input.limit : 30;
+        replyTool(
+          cmd.requestId,
+          mcpGetCommandHistory(commandHistory, lim)
+        );
+      } else if (cmd.tool === "list_plugins") {
+        replyTool(cmd.requestId, mcpListPlugins());
+      } else if (cmd.tool === "list_formats") {
+        replyTool(cmd.requestId, mcpListFormats());
+      } else if (cmd.tool === "model_operations") {
+        replyTool(cmd.requestId, mcpRunModelOperations(cmd.input));
+      } else if (cmd.tool === "export_bedrock_animations") {
+        const names = Array.isArray(cmd.input?.names)
+          ? (cmd.input.names as unknown[]).filter(
+              (x): x is string => typeof x === "string"
+            )
+          : undefined;
+        replyTool(
+          cmd.requestId,
+          mcpExportBedrockAnimations(names?.length ? names : undefined)
+        );
+      } else if (cmd.tool === "export_model_json") {
+        replyTool(cmd.requestId, mcpExportModelJson());
+      } else if (cmd.requestId) {
+        socket.emit("tool_result", {
+          requestId: cmd.requestId,
+          ok: false,
+          error: `Unknown tool: ${String(cmd.tool)}`,
+        });
       }
       updateCommandHistory();
     });
 
-    // 소켓 이벤트 리스너 추가하여 모든 송수신 기록
+    // Wrap emit to log outbound socket events
     const originalEmit = socket.emit;
     socket.emit = function(event: string, ...args: any[]) {
       commandHistory.push({
@@ -243,7 +494,7 @@ const options: PluginOptions = {
       return originalEmit.call(this, event, ...args);
     };
 
-    // 주기적으로 패널 업데이트 (10초마다)
+    // Periodic panel refresh (every 10s)
     setInterval(() => {
       if (commandHistory.length > 0) {
         updateCommandHistory();
@@ -251,11 +502,11 @@ const options: PluginOptions = {
     }, 10000);
   },
   onunload: () => {
-    // Action 정리
+    mcpLocaleSetting?.delete();
+    mcpLocaleSetting = undefined;
     if (BarItems.mcp_toggle_panel) {
       BarItems.mcp_toggle_panel.delete();
     }
-    // 패널 정리
     if (mcpPanel) {
       mcpPanel.delete();
     }
@@ -271,7 +522,5 @@ const options: PluginOptions = {
 };
 
 (function () {
-  // let pluginSettings: Setting[];
-
   BBPlugin.register("mcp_socketio_plugin", options);
 })();

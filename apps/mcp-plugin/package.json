@@ -2,6 +2,7 @@
   "name": "mcp-plugin",
   "version": "0.0.1",
   "description": "A Blockbench plugin for MCP (Model Context Protocol) using Socket.IO",
+  "type": "module",
   "main": "index.js",
   "scripts": {
     "dev": "vite build --watch",
@@ -23,10 +24,10 @@
   },
   "blockbenchConfig": {
     "title": "MCP Plugin",
-    "author": "enfpdev",
+    "author": "enfp-dev-studio · enfpdev",
     "icon": "icon.png",
-    "description": "A plugin for Blockbench to interact with MCP (Model Context Protocol) using Socket.IO.",
+    "description": "Connect Blockbench to a local MCP Socket.IO bridge: command history, localhost:9999, optional EN/KO UI in Settings. Load once via File → Plugins → Load plugin from file.",
     "has_changelog": true,
-    "variant": "both"
+    "variant": "desktop"
   }
 }

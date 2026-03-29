@@ -9,7 +9,8 @@
     "version": "changeset version",
     "publish": "changeset publish",
     "dev": "pnpm run --recursive --parallel dev",
-    "build": "pnpm run --recursive build"
+    "build": "pnpm run --recursive build",
+    "build:all": "pnpm --filter @shared run build && pnpm --filter mcp-server run build && pnpm --filter mcp-plugin run build"
   },
   "keywords": [],
   "author": "",

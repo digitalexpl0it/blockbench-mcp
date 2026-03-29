@@ -1,7 +1,15 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "outDir": "dist"
+    "outDir": "dist",
+    "rootDir": "src",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "baseUrl": "../..",
+    "paths": {
+      "@shared/*": ["packages/shared/dist/*"]
+    }
   },
+  "references": [{ "path": "../../packages/shared" }],
   "include": ["src"]
 }
