@@ -58,7 +58,7 @@ npm install -g pnpm
 **Upstream (original):** [https://github.com/enfp-dev-studio/blockbench-mcp](https://github.com/enfp-dev-studio/blockbench-mcp)
 
 ```bash
-git clone https://github.com/enfp-dev-studio/blockbench-mcp.git
+git clone https://github.com/digitalexpl0it/blockbench-mcp.git
 cd blockbench-mcp
 pnpm install
 ```
